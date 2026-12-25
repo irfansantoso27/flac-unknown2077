@@ -1,0 +1,191 @@
+<div align="center">
+
+# Lossless FLAC Addon for BitChord
+
+**Self-hosted Cloudflare Worker for fast, verified 16-bit and 24-bit Lossless FLAC streaming on BitChord.**
+
+[![CI](https://github.com/Unknown2077/bitchord-flac-addon/actions/workflows/ci.yml/badge.svg)](https://github.com/Unknown2077/bitchord-flac-addon/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/tag/Unknown2077/bitchord-flac-addon?label=version&style=flat-square&color=blue)](https://github.com/Unknown2077/bitchord-flac-addon/releases)
+[![Cloudflare Workers](https://img.shields.io/badge/Cloudflare-Workers-F38020?style=flat-square&logo=cloudflareworkers&logoColor=white)](https://workers.cloudflare.com/)
+[![Node.js](https://img.shields.io/badge/Node.js-22%2B-339933?style=flat-square&logo=nodedotjs&logoColor=white)](https://nodejs.org/)
+[![License: GPL-3.0](https://img.shields.io/badge/License-GPL--3.0-blue.svg?style=flat-square)](LICENSE)
+[![GitHub Stars](https://img.shields.io/github/stars/Unknown2077/bitchord-flac-addon?style=flat-square&logo=github)](https://github.com/Unknown2077/bitchord-flac-addon/stargazers)
+
+[Live Demo](https://bitchord-flac.vercel.app) · [Quick Start](#quick-start) · [Features](#features) · [Sources](#sources) · [Architecture](#architecture) · [Configuration](#configuration) · [API](#api-endpoints)
+
+</div>
+
+---
+
+> [!TIP]
+> **Want to test it before deploying?** Try the [hosted 7-day demo](https://bitchord-flac.vercel.app) (50 streams/day, GitHub sign-in). When ready to self-host on your own Cloudflare Worker, use the one-command installer below and consider giving the repo a **Star** to bookmark updates.
+
+---
+
+## Features
+
+- **Verified Lossless FLAC Playback:** Probes binary `fLaC` `STREAMINFO` headers (sample rate, bit depth, channels, and actual duration) before serving playback, with a strict native `.flac`-only mode.
+- **Multi-Source Failover & Hedged Mirror Racing:** Live per-source and per-mirror EWMA tracking, automatic cooldowns for broken/rate-limited mirrors, and staggered top-2 hedged racing route requests to the fastest healthy catalog while embedding duration-safe fallback chains (within 3 seconds of runtime).
+- **Canonical Studio Matching:** Matches exact `artist + title` pairs, demotes concatenated `"Artist - Title"` uploads, preserves Kuwo `SONGNAME` take markers, and penalizes Off-Vocal, Instrumental, Karaoke, Tribute, and TV-size cuts unless explicitly requested.
+- **Cross-Script CJK Bridging:** Automatically resolves romanized or translated queries to native CJK catalog releases for both `q+title+artist` and `q`-only BitChord clients, unifying mixed-script artist credits into shared failover chains.
+- **Zero-Dependency Edge Runtime:** Runs on Cloudflare Workers Free tier with no paid bindings, optional `ADDON_SECRET` route locking, and zero audio files hosted on your Worker.
+
+## Architecture
+
+```mermaid
+flowchart LR
+    Client["BitChord Client"] --> Search["GET /search"]
+    Search --> Wave1["Parallel Catalog Search (NetEase, Kuwo, Kugou)"]
+    Wave1 --> Bridge{"Direct CDN Miss or Short Cut?"}
+    Bridge -- "Yes (Latin Query)" --> Meta["Cross-Script Metadata Bridge (Deezer JA+EN / iTunes JP+US)"]
+    Meta --> Wave2["Targeted CJK Catalog Lookup"]
+    Wave2 --> Rank["Studio Ranking & Duration-Safe Failover Chains"]
+    Bridge -- "No" --> Rank
+    Rank --> Client
+    Client --> Stream["GET /stream/{id}"]
+    Stream --> Probe["Resolve Pool & Verify Binary fLaC STREAMINFO"]
+    Probe -- "Verified" --> Audio["Direct Lossless FLAC Stream"]
+    Probe -- "Miss / Drift" --> Failover["Automatic Embedded Fallback Chain"]
+    Failover --> Probe
+```
+
+## Quick Start
+
+### 1. Deploy Your Own Worker
+
+Requires a free [Cloudflare account](https://dash.cloudflare.com/sign-up).
+
+**One-click in browser (no terminal required):**
+
+[![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/Unknown2077/bitchord-flac-addon)
+
+**Or one-command install & update (requires [Node.js 22+](https://nodejs.org/) and `git`):**
+
+- **Linux / macOS:**
+  ```bash
+  curl -fsSL https://raw.githubusercontent.com/Unknown2077/bitchord-flac-addon/main/scripts/install.sh | bash
+  ```
+- **Windows (PowerShell):**
+  ```powershell
+  irm https://raw.githubusercontent.com/Unknown2077/bitchord-flac-addon/main/scripts/install.ps1 | iex
+  ```
+
+The script clones (or updates) the repo, installs dependencies, signs you in to Cloudflare, deploys the Worker, optionally generates a private `ADDON_SECRET`, and prints your ready-to-paste BitChord manifest URL.
+
+<details>
+<summary><strong>Manual install steps</strong></summary>
+
+```bash
+git clone https://github.com/Unknown2077/bitchord-flac-addon.git
+cd bitchord-flac-addon
+npm install
+npx wrangler login
+npm run deploy
+```
+
+</details>
+
+### 2. Add to BitChord
+
+1. Open **BitChord** -> **Settings** -> **Sources** -> **Add Addon**.
+2. Paste your manifest URL:
+   ```text
+   https://flac-unknown2077.your-subdomain.workers.dev/manifest.json
+   ```
+   *(If `ADDON_SECRET` is configured, use `https://flac-unknown2077.your-subdomain.workers.dev/YOUR_SECRET/manifest.json`.)*
+3. Choose a quality mode in BitChord's addon settings:
+
+| Mode | Setting Value | Behavior |
+| --- | --- | --- |
+| **Auto (Follow BitChord Quality)** *(default)* | `auto` | Follows BitChord's requested `tier` (`HI_RES_LOSSLESS` -> 24-bit Hi-Res, `LOSSLESS` -> fast 16-bit FLAC with HQ fallback). |
+| **Fast 16-bit FLAC (HQ Fallback)** | `lossless` | Fastest CD-quality 16-bit FLAC; falls back to 320 kbps HQ only if lossless is unavailable. |
+| **Hi-Res 24-bit FLAC (HQ Fallback)** | `hires` | Prefers 24-bit / high-sample-rate FLAC when available, with 16-bit FLAC and HQ fallback. |
+| **Strict FLAC Only** | `strict` | Serves only verified native `.flac` files (`audio/flac`); never falls back to lossy audio. |
+
+### 3. Updating Later
+
+Upstream resolvers change periodically. Re-run the one-command installer above, or run:
+
+```bash
+cd ~/bitchord-flac-addon && git pull && npm run deploy
+```
+
+## Sources
+
+### Audio Catalogs
+
+Enabled out of the box and routed automatically by live latency and health:
+
+| Source | Lossless Tiers | Delivery | Notes |
+| --- | --- | --- | --- |
+| **NetEase** | 16-bit / 24-bit FLAC | Direct CDN | Metadata, artwork, and hedged multi-host non-CF resolver pool with per-mirror health tracking. |
+| **Kuwo** | 16-bit FLAC | Direct CDN | Independent catalog with cover artwork, `SONGNAME` take-marker preservation, and hedged multi-host resolver failover. |
+| **Kugou** | 16-bit / 24-bit FLAC | Direct CDN | Secondary direct-CDN FLAC catalog (`sqhash`-gated with 400px artwork and automatic `hires -> flac` fallback). |
+
+### Cross-Script Metadata Bridges *(Metadata Only)*
+
+Used strictly as a fallback when Latin-only queries miss native CJK studio releases on direct CDNs. **No audio is streamed from these services.**
+
+| Provider | Role |
+| --- | --- |
+| **Deezer** | Parallel `ja-JP` / `en-US` title and artist lookup with East-Asian ISRC verification. |
+| **iTunes** | JP/US metadata lookup fallback for cross-script title resolution. |
+
+## Configuration
+
+Copy [.dev.vars.example](.dev.vars.example) to `.dev.vars` for local development (`npm run dev`), or configure production secrets via `npx wrangler secret put <KEY>`.
+
+| Variable | Required | Purpose |
+| --- | --- | --- |
+| `ADDON_SECRET` | No | Locks all routes behind `/YOUR_SECRET/...` so only you can access your Worker. |
+
+<details>
+<summary><strong>Advanced upstream, bridge, and resolver URL overrides</strong></summary>
+
+All defaults are documented in [.dev.vars.example](.dev.vars.example).
+
+| Variable(s) | Purpose |
+| --- | --- |
+| `GD_BASE`, `NETEASE_SEARCH_URL`, `KUWO_SEARCH_URL`, `KUGOU_SEARCH_URL` | Override primary catalog search or stream upstream URLs. |
+| `DEEZER_BASE`, `ITUNES_BASE` | Override cross-script metadata bridge endpoints. |
+| `NETEASE_KXWA_BASE`, `NETEASE_BILEIZHEN_BASE`, `NETEASE_JFJT_BASE`, `NETEASE_QIJIEYA_BASE`, `KUWO_HAITANGW_BASE`, `KUWO_NXINXZ_BASE`, `KUGOU_KXWA_BASE` | Override NetEase, Kuwo, and Kugou stream resolver pool hosts. |
+
+</details>
+
+> [!NOTE]
+> Self-host your own Worker instead of sharing a public `*.workers.dev` URL to avoid Cloudflare's daily request quota and upstream per-IP rate limits. Binding a custom domain also enables Cloudflare's Cache API for edge caching.
+
+## API Endpoints
+
+| Endpoint | Description |
+| --- | --- |
+| `GET /manifest.json` | BitChord addon manifest (`ETag` + `304` supported). |
+| `GET /search?q=...&title=...&artist=...&quality=auto\|lossless\|hires\|strict&tier=...` | Speed-ranked lossless search with embedded duration-safe failover chains and top-2 background prewarming. |
+| `GET /stream/{id}?quality=auto\|lossless\|hires\|strict&tier=...` | Resolves and probes the best verified lossless stream URL. |
+| `GET /benchmark` | Live source ranking, per-mirror health/cooldown telemetry, and circuit-breaker status (`?probe=1` to actively test). |
+
+## Development & Tests
+
+```bash
+npm test      # run unit, ranking, cross-script bridge, and failover tests
+npm run dev   # start local Worker with Wrangler
+```
+
+## Contributing & Support
+
+- Found a broken upstream resolver or a track-matching edge case? Open an [Issue](https://github.com/Unknown2077/bitchord-flac-addon/issues) or submit a Pull Request.
+- If this project saves you time or improves your BitChord playback, **star the repository** (and click **Watch -> Releases only** if you want alerts when new fixes drop).
+
+## Disclaimer
+
+This project is an open-source, self-hosted metadata and stream-resolution addon for BitChord. This repository does not host, store, or distribute any audio files, and it does not bypass DRM or encryption.
+
+All audio content is served directly by independent third-party services. You are solely responsible for deploying your own instance, configuring any upstream endpoints, and ensuring that your use complies with applicable copyright laws and the Terms of Service of any third-party providers you connect to.
+
+Rights holders with concerns about specific audio files should contact the relevant upstream host directly.
+
+This software is provided "as is" under the GNU General Public License v3.0, without warranty of any kind and subject to the limitation of liability in Sections 15 and 16 of the [LICENSE](LICENSE).
+
+## License
+
+Licensed under the [GNU General Public License v3.0](LICENSE).
